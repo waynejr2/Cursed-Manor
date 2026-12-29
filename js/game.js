@@ -1,7 +1,7 @@
 // Game rules. Works on plain data: no drawing, keyboard or browser calls,
 // so this file can be translated to another language on its own.
 //
-// Outside code uses: createGame, applyDifficulty, command, update,
+// Outside code uses: createGame, tuneConfig, command, update,
 // isFleeing.
 globalThis.App = globalThis.App || {};
 
@@ -45,24 +45,29 @@ App.game = (function () {
 
   // ---- Setup ----------------------------------------------------------
 
-  // A copy of the settings adjusted for one entry of config.difficulties.
-  function applyDifficulty(config, difficulty) {
+  // A copy of the settings adjusted for one entry of config.difficulties and
+  // for how hard the level is.
+  function tuneConfig(config, difficulty, level) {
+    const speedUp = difficulty.enemySpeed * level.enemySpeed;
     const enemies = {};
     Object.keys(config.enemies).forEach(function (kind) {
       const settings = Object.assign({}, config.enemies[kind]);
       ["speed", "graveSpeed", "retreatSpeed"].forEach(function (key) {
-        if (settings[key]) settings[key] *= difficulty.enemySpeed;
+        if (settings[key]) settings[key] = Math.min(settings[key] * speedUp, config.maxEnemySpeed);
       });
       enemies[kind] = settings;
     });
     return Object.assign({}, config, {
       enemies: enemies,
-      holyFire: Object.assign({}, config.holyFire, { seconds: difficulty.fireSeconds })
+      holyFire: Object.assign({}, config.holyFire, {
+        seconds: difficulty.fireSeconds * level.fireTime
+      })
     });
   }
 
   // mode is one of: "ready", "playing", "paused", "caught", "cleared", "gameover"
-  function createGame(level, config) {
+  // carried: { score, lives } from the level before, or nothing for a new game.
+  function createGame(level, config, carried) {
     const state = {
       mode: "ready",
       level: level,
@@ -75,8 +80,8 @@ App.game = (function () {
       soulsCollected: 0,
       time: 0,            // seconds of actual play
       stepSeconds: 1 / config.stepsPerSecond,
-      score: 0,
-      lives: config.lives,
+      score: carried ? carried.score : 0,
+      lives: carried ? carried.lives : config.lives,
       burnCombo: 0,       // enemies caught during the current holy fire
       // What happened in the latest step, for sound and effects. Each has a type:
       // "soul", "fire", "burn", "caught", "gameover" or "cleared".
@@ -632,7 +637,7 @@ App.game = (function () {
   }
 
   return {
-    createGame: createGame, applyDifficulty: applyDifficulty,
+    createGame: createGame, tuneConfig: tuneConfig,
     command: command, update: update, isFleeing: isFleeing
   };
 })();

@@ -109,7 +109,11 @@ App.audio = (function () {
       rush(900, 90, 0.9, 0.3);
     },
     gameover: function () { chimes([0, -2, -4, -5, -12], 0.34, 1.1, 0.3); },
-    cleared: function () { chimes([0, 4, 7, 12, 16, 19, 24], 0.11, 0.8, 0.24); }
+    cleared: function () { chimes([0, 4, 7, 12, 16, 19, 24], 0.11, 0.8, 0.24); },
+    victory: function () {
+      chimes([0, 4, 7, 12, 7, 12, 16, 19, 16, 19, 24, 28], 0.16, 1.2, 0.22);
+      chimes([-12, -5, -12, 0], 0.48, 1.6, 0.24);
+    }
   };
 
   function play(events) {

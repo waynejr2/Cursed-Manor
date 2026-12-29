@@ -40,13 +40,42 @@ App.render = (function () {
   // Each function draws one tile whose top-left corner is at 0,0.
   // "same" tells which neighbours this piece joins up with.
 
+  const floorStyles = {
+    dirt: function (ctx, theme, col, row) {
+      for (let i = 0; i < 5; i++) {
+        const size = 0.05 + noise(col, row, i) * 0.09;
+        rect(ctx, noise(col, row, i + 10) * 0.86, noise(col, row, i + 20) * 0.86,
+          size * 1.5, size, pick(theme.pathSpeck, noise(col, row, i + 30)));
+      }
+    },
+
+    // Floorboards of uneven color, with a joint in some of them
+    boards: function (ctx, theme, col, row) {
+      for (let i = 0; i < 4; i++) {
+        rect(ctx, 0, i / 4, 1, 0.23, pick(theme.pathSpeck, noise(col, row, i)));
+        if (noise(col, row, i + 9) > 0.6) rect(ctx, noise(col, row, i + 5) * 0.9, i / 4, 0.03, 0.23, theme.path);
+      }
+    },
+
+    // Worn slabs, some of them cracked
+    slabs: function (ctx, theme, col, row) {
+      rect(ctx, 0.03, 0.03, 0.94, 0.94, pick(theme.pathSpeck, noise(col, row, 1)));
+      if (noise(col, row, 2) > 0.65) {
+        const x = 0.2 + noise(col, row, 3) * 0.5;
+        ctx.strokeStyle = theme.path;
+        ctx.lineWidth = 0.04;
+        ctx.beginPath();
+        ctx.moveTo(x, 0.03);
+        ctx.lineTo(x + 0.15, 0.4);
+        ctx.lineTo(x - 0.05, 0.7);
+        ctx.stroke();
+      }
+    }
+  };
+
   function drawPath(ctx, theme, col, row) {
     rect(ctx, 0, 0, 1, 1, theme.path);
-    for (let i = 0; i < 5; i++) {
-      const size = 0.05 + noise(col, row, i) * 0.09;
-      rect(ctx, noise(col, row, i + 10) * 0.86, noise(col, row, i + 20) * 0.86,
-        size * 1.5, size, pick(theme.pathSpeck, noise(col, row, i + 30)));
-    }
+    floorStyles[theme.floor](ctx, theme, col, row);
   }
 
   const wallStyles = {
@@ -105,6 +134,81 @@ App.render = (function () {
       for (let i = 0; i < 4; i++) {
         circle(ctx, 0.22 + i * 0.18, 0.86, 0.06 + noise(col, row, i) * 0.05, c.moss);
       }
+    },
+
+    // Indoor wall: a wooden top, and papered front where it faces the room.
+    panel: function (ctx, theme, col, row, same) {
+      const c = theme.panel;
+      const x0 = same.left ? 0 : 0.08, x1 = same.right ? 1 : 0.92;
+      const y0 = same.up ? 0 : 0.08;
+      const front = same.down ? 1 : 0.42;
+      rect(ctx, x0, y0, x1 - x0, front - y0, c.top);
+      if (!same.up) rect(ctx, x0, y0, x1 - x0, 0.06, c.edge);
+      if (!same.left) rect(ctx, x0, y0, 0.06, front - y0, c.edge);
+      if (!same.right) rect(ctx, x1 - 0.06, y0, 0.06, front - y0, c.edge);
+      if (same.down) return;
+      rect(ctx, x0, front, x1 - x0, 0.56, c.paper);
+      for (let x = 0.12; x < 0.9; x += 0.22) rect(ctx, x, front, 0.08, 0.4, c.stripe);
+      rect(ctx, x0, front, x1 - x0, 0.05, c.edge);
+      rect(ctx, x0, 0.82, x1 - x0, 0.16, c.board);
+      if (noise(col, row, 4) > 0.8) {
+        circle(ctx, 0.5, 0.58, 0.2, "rgba(255,200,110,0.25)");
+        rect(ctx, 0.47, 0.6, 0.06, 0.14, "#efe6cf");
+        circle(ctx, 0.5, 0.56, 0.05, c.candle);
+      }
+    },
+
+    portrait: function (ctx, theme, col, row, same) {
+      const c = theme.portrait;
+      wallStyles.panel(ctx, theme, col, row, same);
+      rect(ctx, 0.14, 0.04, 0.72, 0.9, c.frameDark);
+      rect(ctx, 0.17, 0.07, 0.66, 0.84, c.frame);
+      rect(ctx, 0.25, 0.15, 0.5, 0.68, c.canvas);
+      polygon(ctx, [[0.29, 0.83], [0.38, 0.58], [0.62, 0.58], [0.71, 0.83]], c.coat);
+      circle(ctx, 0.5, 0.42, 0.15, c.skin);
+      rect(ctx, 0.35, 0.25, 0.3, 0.09, noise(col, row, 1) > 0.5 ? "#4a3326" : "#8d8792");
+      circle(ctx, 0.445, 0.42, 0.028, c.canvas);
+      circle(ctx, 0.555, 0.42, 0.028, c.canvas);
+      rect(ctx, 0.45, 0.5, 0.1, 0.02, c.canvas);
+    },
+
+    // Rough stone, with a skull resting in some of the gaps.
+    rock: function (ctx, theme, col, row, same) {
+      const c = theme.rock;
+      const x0 = same.left ? 0 : 0.07, x1 = same.right ? 1 : 0.93;
+      const y0 = same.up ? 0 : 0.07, y1 = same.down ? 1 : 0.93;
+      if (!same.down) rect(ctx, x0, y1 - 0.02, x1 - x0, 0.09, c.shade);
+      rect(ctx, x0, y0, x1 - x0, y1 - y0, c.base);
+      const midX = x0 + (x1 - x0) * (0.4 + noise(col, row, 1) * 0.2);
+      const midY = y0 + (y1 - y0) * (0.4 + noise(col, row, 2) * 0.2);
+      [[x0, y0, midX, midY], [midX, y0, x1, midY], [x0, midY, midX, y1], [midX, midY, x1, y1]]
+        .forEach(function (b, i) {
+          const g = 0.03;
+          const fill = pick(c.stones, noise(col, row, i + 5));
+          polygon(ctx, [[b[0] + g * 2, b[1] + g], [b[2] - g, b[1] + g * 1.6], [b[2] - g * 1.6, b[3] - g],
+            [b[0] + g, b[3] - g * 1.8]], fill);
+        });
+      if (noise(col, row, 11) > 0.84) {
+        circle(ctx, 0.5, 0.5, 0.3, c.boneDark);
+        circle(ctx, 0.5, 0.45, 0.19, c.bone);
+        rect(ctx, 0.4, 0.56, 0.2, 0.13, c.bone);
+        circle(ctx, 0.43, 0.46, 0.05, c.boneDark);
+        circle(ctx, 0.57, 0.46, 0.05, c.boneDark);
+        rect(ctx, 0.47, 0.6, 0.02, 0.09, c.boneDark);
+        rect(ctx, 0.53, 0.6, 0.02, 0.09, c.boneDark);
+      }
+    },
+
+    // A stone coffin with a carved sleeper on its lid.
+    tomb: function (ctx, theme) {
+      const c = theme.tomb;
+      rect(ctx, 0, 0, 1, 1, theme.rock.shade);
+      polygon(ctx, [[0.3, 0.03], [0.7, 0.03], [0.88, 0.28], [0.74, 0.97], [0.26, 0.97], [0.12, 0.28]], c.edge);
+      polygon(ctx, [[0.33, 0.08], [0.67, 0.08], [0.81, 0.3], [0.69, 0.9], [0.31, 0.9], [0.19, 0.3]], c.slab);
+      circle(ctx, 0.5, 0.27, 0.11, c.carve);
+      polygon(ctx, [[0.36, 0.42], [0.64, 0.42], [0.58, 0.84], [0.42, 0.84]], c.carve);
+      rect(ctx, 0.47, 0.44, 0.06, 0.32, c.slab);
+      rect(ctx, 0.39, 0.51, 0.22, 0.06, c.slab);
     },
 
     stone: function (ctx, theme, col, row) {
@@ -567,6 +671,10 @@ App.render = (function () {
     ctx.fillText(message, x, y);
   }
 
+  function hasWon(state, ui) {
+    return state.mode === "cleared" && !ui.nextLevel;
+  }
+
   function number(value) {
     return value.toLocaleString("en-US");
   }
@@ -576,7 +684,10 @@ App.render = (function () {
     const result = ui.isRecord ? "A new best score!" : "Best " + number(ui.best);
     switch (state.mode) {
       case "ready":
-        if (state.timesCaught === 0) return [state.level.name, "Press a direction to begin"];
+        if (state.timesCaught === 0) {
+          return [state.level.name, "Level " + ui.levelNumber + " of " + ui.levelCount,
+            "Press a direction to begin"].concat(ui.practice ? ["Practice: score not saved"] : []);
+        }
         return ["The dead caught you", state.lives === 1 ? "Last life" : state.lives + " lives left",
           "Press a direction to continue"];
       case "paused":
@@ -585,8 +696,9 @@ App.render = (function () {
         return ["The manor claims you", "Score " + number(state.score), result,
           "Enter to try again     Q for title"];
       case "cleared":
-        return ["The souls are at rest", "Score " + number(state.score), result,
-          "Enter to play again     Q for title"];
+        if (!ui.nextLevel) return null; // the victory screen shows instead
+        return ["The souls are at rest", "Score " + number(state.score),
+          "Next: " + ui.nextLevel, "Press Enter to go on"];
       default:
         return null;
     }
@@ -696,7 +808,7 @@ App.render = (function () {
       text(ctx, "Score  " + number(state.score), left + tile * 0.4, high, tile * 0.82, theme.text, "left");
       text(ctx, "Best  " + number(Math.max(ui.best, state.score)), left + tile * 0.4, low, tile * 0.58, theme.textDim, "left");
       text(ctx, "Souls  " + state.soulsCollected + " / " + state.soulsTotal, right - tile * 0.4, high, tile * 0.82, theme.accent, "right");
-      text(ctx, ui.difficulty + (ui.muted ? "  (muted)" : ""), right - tile * 0.4, low, tile * 0.58, theme.textDim, "right");
+      text(ctx, "Level " + ui.levelNumber + "   " + ui.difficulty + (ui.muted ? "  (muted)" : ""), right - tile * 0.4, low, tile * 0.58, theme.textDim, "right");
       for (let i = 0; i < state.lives; i++) {
         ctx.save();
         ctx.translate(left + (state.cols / 2 + (i - (state.lives - 1) / 2) * 1.15) * tile, top - tile * 0.95);
@@ -723,19 +835,66 @@ App.render = (function () {
         ctx.restore();
       });
 
-      text(ctx, "\u25C4   " + ui.difficulty + "   \u25BA", cx, y(1.3), tile * 1.25, theme.text, "center");
-      text(ctx, ui.best > 0 ? "Best  " + number(ui.best) : "No score yet", cx, y(2.8), tile * 0.8, theme.textDim, "center");
+      text(ctx, "\u25C4   " + ui.difficulty + "   \u25BA", cx, y(0.9), tile * 1.25, theme.text, "center");
+      text(ctx, ui.best > 0 ? "Best  " + number(ui.best) : "No score yet", cx, y(2.1), tile * 0.72, theme.textDim, "center");
+      text(ctx, "\u25B2   Level " + ui.levelNumber + ": " + state.level.name + "   \u25BC", cx, y(3.7), tile * 0.95, theme.text, "center");
+      if (ui.practice) text(ctx, "Practice: score not saved", cx, y(4.75), tile * 0.65, theme.textDim, "center");
       ctx.globalAlpha = 0.75 + 0.25 * Math.sin(clock * 3);
-      text(ctx, "Press Enter to begin", cx, y(5.1), tile * 1.1, theme.accent, "center");
+      text(ctx, "Press Enter to begin", cx, y(6.1), tile * 1.1, theme.accent, "center");
       ctx.globalAlpha = 1;
-      text(ctx, "Move: arrow keys or WASD", cx, y(7.4), tile * 0.72, theme.textDim, "center");
-      text(ctx, "P pause     F fullscreen     M " + (ui.muted ? "unmute" : "mute"), cx, y(8.6), tile * 0.72, theme.textDim, "center");
+      text(ctx, "Left / right: difficulty     Up / down: level", cx, y(7.7), tile * 0.72, theme.textDim, "center");
+      text(ctx, "Move: arrows or WASD     P pause     F fullscreen     M " + (ui.muted ? "unmute" : "mute"), cx, y(8.8), tile * 0.72, theme.textDim, "center");
+    }
+
+    // Dawn over the graves, with the freed souls rising.
+    function drawVictory(state, theme, ui, tile, clock) {
+      const cx = canvas.width / 2;
+      const y = function (rows) { return canvas.height / 2 + rows * tile; };
+      const sky = ctx.createLinearGradient(0, 0, 0, canvas.height);
+      sky.addColorStop(0, "#141a3a");
+      sky.addColorStop(0.55, "#5b3f6b");
+      sky.addColorStop(0.8, "#d9825b");
+      sky.addColorStop(1, "#ffd08a");
+      ctx.fillStyle = sky;
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      for (let i = 0; i < 40; i++) {
+        const rise = (noise(i, 1, 2) + clock * (0.03 + noise(i, 3, 4) * 0.04)) % 1;
+        ctx.save();
+        ctx.translate(noise(i, 5, 6) * canvas.width + Math.sin(clock + i) * tile * 0.4,
+          canvas.height * (0.95 - rise));
+        ctx.scale(tile, tile);
+        ctx.globalAlpha = Math.min(1, (1 - rise) * 1.5) * 0.8;
+        drawSoul(ctx, theme, clock, i);
+        ctx.restore();
+      }
+
+      // The hill the gravekeeper stands on
+      ctx.fillStyle = "#17131f";
+      ctx.beginPath();
+      ctx.ellipse(cx, canvas.height + tile * 4, Math.max(canvas.width * 0.7, tile * 14), tile * 8, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.save();
+      ctx.translate(cx, canvas.height - tile * 5.3);
+      ctx.scale(tile * 3.2, tile * 3.2);
+      drawGravekeeper(ctx, { dir: "right", moving: false }, 0);
+      ctx.restore();
+
+      text(ctx, "The curse is lifted", cx, y(-8), tile * 2, "#ffe3a8", "center");
+      text(ctx, "Every lost soul is at rest", cx, y(-6.1), tile * 0.95, theme.text, "center");
+      text(ctx, "Score  " + number(state.score), cx, y(-3.4), tile * 1.5, "#ffffff", "center");
+      text(ctx, ui.practice ? "Practice: score not saved" : ui.isRecord ? "A new best score!" : "Best  " + number(ui.best),
+        cx, y(-1.8), tile * 0.9, "#ffe3a8", "center");
+      text(ctx, ui.difficulty + ",  " + state.lives + (state.lives === 1 ? " life left" : " lives left"),
+        cx, y(-0.5), tile * 0.8, theme.text, "center");
+      text(ctx, "Enter to play again     Q for title", cx, y(1.4), tile * 0.8, theme.text, "center");
     }
 
     // blend: 0..1 between the last two rule steps, for smooth motion.
     // clock: seconds, for idle animation only.
     // ui: { screen: "title" or "game", difficulty: its name, best: score,
-    //       isRecord, muted }
+    //       isRecord, levelNumber, levelCount, nextLevel: name or null,
+    //       practice, muted }
     function draw(state, theme, blend, clock, ui) {
       const tile = fit(state);
       refreshMaze(state, theme, tile);
@@ -750,6 +909,10 @@ App.render = (function () {
       if (ui.screen === "title") {
         popups = [];
         drawTitle(state, theme, ui, tile, clock);
+        return;
+      }
+      if (hasWon(state, ui)) {
+        drawVictory(state, theme, ui, tile, clock);
         return;
       }
       drawHud(state, theme, ui, tile, left, top);

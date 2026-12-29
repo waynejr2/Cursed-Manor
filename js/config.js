@@ -35,6 +35,8 @@ App.config = {
     { id: "hard", name: "Hard", enemySpeed: 1.1, fireSeconds: 5 }
   ],
 
+  maxEnemySpeed: 5.6, // whatever the level and difficulty, you can outrun them
+
   holyFire: {
     seconds: 7,         // how long the undead flee
     warningSeconds: 2,  // they flicker for this long before it ends
