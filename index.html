@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <!-- The title is filled in from js/config.js -->
+  <title></title>
+  <style>
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #07090f; }
+    canvas { display: block; }
+  </style>
+</head>
+<body>
+  <canvas id="game"></canvas>
+
+  <!-- Order matters: each file may use the ones above it. -->
+  <script src="js/config.js"></script>
+  <script src="js/levels.js"></script>
+  <script src="js/themes.js"></script>
+  <script src="js/game.js"></script>
+  <script src="js/render.js"></script>
+  <script src="js/input.js"></script>
+  <script src="js/main.js"></script>
+</body>
+</html>
