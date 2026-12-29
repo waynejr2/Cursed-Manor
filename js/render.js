@@ -265,6 +265,73 @@ App.render = (function () {
     ctx.restore();
   }
 
+  function drawZombie(ctx, zombie, clock) {
+    const lurch = Math.sin(clock * 7);
+    const side = zombie.dir === "left" ? -1 : 1;
+    const sideways = zombie.dir === "left" || zombie.dir === "right";
+    const back = zombie.dir === "up" && zombie.phase !== "waiting";
+    const skin = "#8fbf6a", skinDark = "#6b964e", coat = "#7a4f38", coatDark = "#5b3929";
+
+    ctx.save();
+    ctx.scale(side, 1);
+    ctx.fillStyle = "rgba(0,0,0,0.4)";
+    ctx.beginPath();
+    ctx.ellipse(0, 0.47, 0.32, 0.1, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // One foot steps, the other drags
+    rect(ctx, -0.19, 0.3, 0.13, 0.16, "#39414f");
+    rect(ctx, 0.05 + lurch * 0.04, 0.3 - Math.max(0, lurch) * 0.07, 0.13, 0.16, "#39414f");
+    ctx.rotate(lurch * 0.09);
+
+    const arms = function () {
+      const reach = lurch * 0.03;
+      if (sideways) {
+        rect(ctx, 0.05, -0.08 + reach, 0.24, 0.1, coatDark);
+        rect(ctx, 0.29, -0.08 + reach, 0.17, 0.09, skin);
+        rect(ctx, 0.03, 0.04 - reach, 0.2, 0.1, coat);
+        rect(ctx, 0.23, 0.04 - reach, 0.17, 0.09, skinDark);
+      } else {
+        rect(ctx, -0.31, -0.06, 0.11, 0.2, coatDark);
+        rect(ctx, 0.2, -0.06, 0.11, 0.2, coatDark);
+        rect(ctx, -0.31, 0.14 + reach, 0.11, 0.13, skin);
+        rect(ctx, 0.2, 0.14 - reach, 0.11, 0.13, skin);
+      }
+    };
+    if (back) arms();
+
+    // Torn coat with a ragged hem
+    polygon(ctx, [[-0.22, -0.13], [0.22, -0.13], [0.25, 0.36], [0.14, 0.27], [0.05, 0.37],
+      [-0.05, 0.28], [-0.15, 0.37], [-0.25, 0.29]], coat);
+    if (!back) {
+      polygon(ctx, [[-0.07, -0.13], [0.09, -0.13], [0.03, 0.17]], "#c9c2a4");
+      rect(ctx, -0.17, 0.12, 0.09, 0.08, skinDark); // hole in the coat
+      arms();
+    }
+
+    // Lopsided head
+    ctx.translate(sideways ? 0.06 : 0, -0.3);
+    ctx.rotate(0.12 + lurch * 0.06);
+    rect(ctx, -0.18, -0.2, 0.36, 0.34, skin);
+    rect(ctx, -0.13, 0.12, 0.26, 0.07, skinDark);
+    polygon(ctx, [[-0.2, -0.12], [-0.2, -0.24], [-0.08, -0.29], [0.02, -0.23], [0.12, -0.28],
+      [0.2, -0.2], [0.19, -0.12], [0.07, -0.16], [-0.05, -0.11]], "#33283a");
+    if (back) {
+      rect(ctx, -0.18, -0.17, 0.36, 0.2, "#33283a");
+    } else {
+      const look = sideways ? 0.05 : 0;
+      circle(ctx, -0.08 + look, -0.02, 0.065, "#26301f");
+      circle(ctx, 0.09 + look, -0.02, 0.05, "#26301f");
+      circle(ctx, -0.08 + look, -0.02, 0.035, "#ffe45c");
+      circle(ctx, 0.09 + look, -0.02, 0.027, "#ffe45c");
+      rect(ctx, -0.08 + look, 0.09, 0.17, 0.045, "#26301f");
+      rect(ctx, -0.03 + look, 0.09, 0.035, 0.025, "#efe9cf");
+    }
+    ctx.restore();
+  }
+
+  const enemyArt = { zombie: drawZombie };
+
   // ---- Light and text -----------------------------------------------------
 
   function drawNight(ctx, state, theme, x, y, clock) {
@@ -293,6 +360,9 @@ App.render = (function () {
   }
 
   function messageFor(state, title) {
+    if (state.mode === "ready" && state.timesCaught > 0) {
+      return ["The dead caught you", "Your souls are safe", "Press a direction to continue"];
+    }
     if (state.mode === "ready") {
       return [title, state.level.name, "Press an arrow key or WASD to begin", "P pause    F fullscreen"];
     }
@@ -301,6 +371,17 @@ App.render = (function () {
       return ["The souls are at rest", "All " + state.soulsTotal + " collected", "Press Enter to play again"];
     }
     return null;
+  }
+
+  // Where a walker appears between the last two rule steps (center, in tiles).
+  function positionOf(walker, blend, cols) {
+    let fromX = walker.prevX;
+    if (fromX - walker.x > 1) fromX -= cols;       // just wrapped through the tunnel
+    else if (walker.x - fromX > 1) fromX += cols;
+    return {
+      x: fromX + (walker.x - fromX) * blend + 0.5,
+      y: walker.prevY + (walker.y - walker.prevY) * blend + 0.5
+    };
   }
 
   // ---- Renderer -------------------------------------------------------------
@@ -362,14 +443,8 @@ App.render = (function () {
       ctx.rect(0, 0, state.cols, state.rows);
       ctx.clip();
 
-      const p = state.player;
-      let fromX = p.prevX;
-      if (fromX - p.x > 1) fromX -= state.cols;      // just wrapped through the tunnel
-      else if (p.x - fromX > 1) fromX += state.cols;
-      const x = fromX + (p.x - fromX) * blend + 0.5;
-      const y = p.prevY + (p.y - p.prevY) * blend + 0.5;
-
-      drawNight(ctx, state, theme, x, y, clock);
+      const playerAt = positionOf(state.player, blend, state.cols);
+      drawNight(ctx, state, theme, playerAt.x, playerAt.y, clock);
 
       for (let row = 0; row < state.rows; row++) {
         for (let col = 0; col < state.cols; col++) {
@@ -383,11 +458,25 @@ App.render = (function () {
 
       // Drawn three times so both halves show while passing through the tunnel.
       const animationClock = state.mode === "playing" ? clock : 0;
-      [-state.cols, 0, state.cols].forEach(function (shift) {
-        ctx.save();
-        ctx.translate(x + shift, y - 0.04);
-        drawGravekeeper(ctx, p, animationClock);
-        ctx.restore();
+      const place = function (at, tilt, drawIt) {
+        [-state.cols, 0, state.cols].forEach(function (shift) {
+          ctx.save();
+          ctx.translate(at.x + shift, at.y - 0.04);
+          ctx.rotate(tilt);
+          drawIt();
+          ctx.restore();
+        });
+      };
+      // When caught, the gravekeeper topples over.
+      const fall = state.mode === "caught"
+        ? Math.min(1, (state.config.caughtSeconds - state.caughtTimeLeft) * 2.5) : 0;
+      place(playerAt, -fall * Math.PI / 2, function () {
+        drawGravekeeper(ctx, state.player, animationClock);
+      });
+      state.enemies.forEach(function (enemy) {
+        place(positionOf(enemy, blend, state.cols), 0, function () {
+          enemyArt[enemy.kind](ctx, enemy, animationClock);
+        });
       });
       ctx.restore();
 

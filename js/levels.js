@@ -17,6 +17,10 @@ App.levels = [
   {
     name: "The Manor Grounds",
     theme: "grounds",
+    // Where each enemy rises, inside the crypt. Columns and rows count from 0.
+    enemies: [
+      { kind: "zombie", col: 9, row: 10 }
+    ],
     maze: [
       "FFFFFFFFFFFFFFFFFFFFF",
       "F.........#.........F",
