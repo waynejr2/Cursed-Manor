@@ -9,7 +9,9 @@ App.input = (function () {
     ArrowRight: "right", KeyD: "right",
     KeyP: "pause",
     KeyF: "fullscreen",
-    Enter: "confirm"
+    KeyM: "mute",
+    KeyQ: "quit",
+    Enter: "confirm", NumpadEnter: "confirm", Space: "confirm"
   };
 
   function start(onCommand) {

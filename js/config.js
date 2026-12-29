@@ -17,6 +17,24 @@ App.config = {
   catchDistance: 0.5, // how close, in tiles, an enemy must be to catch you
   caughtSeconds: 1.4, // pause after being caught, before positions reset
 
+  lives: 3,
+  points: {
+    soul: 10,
+    fire: 50,
+    burn: [200, 400, 800, 1600], // 1st, 2nd, 3rd, 4th enemy caught in one fire
+    lifeLeft: 500                // for each life left when all souls are collected
+  },
+
+  // Chosen on the title screen. The numbers below are for Normal.
+  //   enemySpeed   multiplies every enemy's speed
+  //   fireSeconds  replaces holyFire.seconds
+  defaultDifficulty: "normal",
+  difficulties: [
+    { id: "easy", name: "Easy", enemySpeed: 0.85, fireSeconds: 9 },
+    { id: "normal", name: "Normal", enemySpeed: 1, fireSeconds: 7 },
+    { id: "hard", name: "Hard", enemySpeed: 1.1, fireSeconds: 5 }
+  ],
+
   holyFire: {
     seconds: 7,         // how long the undead flee
     warningSeconds: 2,  // they flicker for this long before it ends

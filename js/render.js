@@ -3,7 +3,7 @@
 globalThis.App = globalThis.App || {};
 
 App.render = (function () {
-  const HUD_ROWS = 2; // space above the maze for the title and counter
+  const HUD_ROWS = 2; // space above the maze for score, lives and souls
   const FONT = "Georgia, 'Times New Roman', serif";
 
   // Repeatable "random" number 0..1, so decoration never flickers.
@@ -567,18 +567,29 @@ App.render = (function () {
     ctx.fillText(message, x, y);
   }
 
-  function messageFor(state, title) {
-    if (state.mode === "ready" && state.timesCaught > 0) {
-      return ["The dead caught you", "Your souls are safe", "Press a direction to continue"];
+  function number(value) {
+    return value.toLocaleString("en-US");
+  }
+
+  // Lines for the message box, or null. ui is described at draw().
+  function messageFor(state, ui) {
+    const result = ui.isRecord ? "A new best score!" : "Best " + number(ui.best);
+    switch (state.mode) {
+      case "ready":
+        if (state.timesCaught === 0) return [state.level.name, "Press a direction to begin"];
+        return ["The dead caught you", state.lives === 1 ? "Last life" : state.lives + " lives left",
+          "Press a direction to continue"];
+      case "paused":
+        return ["Paused", "P to continue", "Q to give up     M " + (ui.muted ? "unmute" : "mute")];
+      case "gameover":
+        return ["The manor claims you", "Score " + number(state.score), result,
+          "Enter to try again     Q for title"];
+      case "cleared":
+        return ["The souls are at rest", "Score " + number(state.score), result,
+          "Enter to play again     Q for title"];
+      default:
+        return null;
     }
-    if (state.mode === "ready") {
-      return [title, state.level.name, "Press an arrow key or WASD to begin", "P pause    F fullscreen"];
-    }
-    if (state.mode === "paused") return ["Paused", state.level.name, "Press P to continue"];
-    if (state.mode === "cleared") {
-      return ["The souls are at rest", "All " + state.soulsTotal + " collected", "Press Enter to play again"];
-    }
-    return null;
   }
 
   // Where a walker appears between the last two rule steps (center, in tiles).
@@ -621,6 +632,7 @@ App.render = (function () {
     const ctx = canvas.getContext("2d");
     const mazeCanvas = document.createElement("canvas"); // the maze, drawn once per size
     let mazeKey = "";
+    let popups = []; // points floating up from where they were earned
     const spriteCanvas = document.createElement("canvas"); // for recoloring one character
 
     // Draw a character bleached toward one color. Its shape stays recognizable.
@@ -672,9 +684,59 @@ App.render = (function () {
       drawMaze(mazeCtx, state, theme);
     }
 
+    function noticeEvents(events, clock) {
+      events.forEach(function (event) {
+        if (event.points) popups.push({ text: number(event.points), x: event.x, y: event.y, born: clock });
+      });
+    }
+
+    function drawHud(state, theme, ui, tile, left, top) {
+      const right = left + state.cols * tile;
+      const high = top - tile * 1.32, low = top - tile * 0.5;
+      text(ctx, "Score  " + number(state.score), left + tile * 0.4, high, tile * 0.82, theme.text, "left");
+      text(ctx, "Best  " + number(Math.max(ui.best, state.score)), left + tile * 0.4, low, tile * 0.58, theme.textDim, "left");
+      text(ctx, "Souls  " + state.soulsCollected + " / " + state.soulsTotal, right - tile * 0.4, high, tile * 0.82, theme.accent, "right");
+      text(ctx, ui.difficulty + (ui.muted ? "  (muted)" : ""), right - tile * 0.4, low, tile * 0.58, theme.textDim, "right");
+      for (let i = 0; i < state.lives; i++) {
+        ctx.save();
+        ctx.translate(left + (state.cols / 2 + (i - (state.lives - 1) / 2) * 1.15) * tile, top - tile * 0.95);
+        ctx.scale(tile * 1.15, tile * 1.15);
+        drawGravekeeper(ctx, { dir: "down", moving: false }, 0);
+        ctx.restore();
+      }
+    }
+
+    function drawTitle(state, theme, ui, tile, clock) {
+      const cx = canvas.width / 2;
+      const y = function (rows) { return canvas.height / 2 + rows * tile; };
+      ctx.fillStyle = "rgba(6,7,16,0.84)";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      text(ctx, title, cx, y(-7), tile * 2.7, theme.accent, "center");
+      text(ctx, "Gather the lost souls. Beware the undead.", cx, y(-4.8), tile * 0.82, theme.textDim, "center");
+
+      const actor = { dir: "right", moving: true, phase: "hunting" };
+      [drawGravekeeper, drawZombie, drawGhost, drawSkeleton, drawVampire].forEach(function (art, i) {
+        ctx.save();
+        ctx.translate(cx + (5 - i * 2.4 - (i === 0 ? 0 : 0.8)) * tile, y(-1.9));
+        ctx.scale(tile * 1.9, tile * 1.9);
+        art(ctx, actor, clock * 0.6);
+        ctx.restore();
+      });
+
+      text(ctx, "\u25C4   " + ui.difficulty + "   \u25BA", cx, y(1.3), tile * 1.25, theme.text, "center");
+      text(ctx, ui.best > 0 ? "Best  " + number(ui.best) : "No score yet", cx, y(2.8), tile * 0.8, theme.textDim, "center");
+      ctx.globalAlpha = 0.75 + 0.25 * Math.sin(clock * 3);
+      text(ctx, "Press Enter to begin", cx, y(5.1), tile * 1.1, theme.accent, "center");
+      ctx.globalAlpha = 1;
+      text(ctx, "Move: arrow keys or WASD", cx, y(7.4), tile * 0.72, theme.textDim, "center");
+      text(ctx, "P pause     F fullscreen     M " + (ui.muted ? "unmute" : "mute"), cx, y(8.6), tile * 0.72, theme.textDim, "center");
+    }
+
     // blend: 0..1 between the last two rule steps, for smooth motion.
     // clock: seconds, for idle animation only.
-    function draw(state, theme, blend, clock) {
+    // ui: { screen: "title" or "game", difficulty: its name, best: score,
+    //       isRecord, muted }
+    function draw(state, theme, blend, clock, ui) {
       const tile = fit(state);
       refreshMaze(state, theme, tile);
       const left = Math.floor((canvas.width - state.cols * tile) / 2);
@@ -685,11 +747,12 @@ App.render = (function () {
       ctx.fillRect(0, 0, canvas.width, canvas.height);
       ctx.drawImage(mazeCanvas, left, top);
 
-      // Text uses pixel sizes; very small font sizes misbehave when scaled up.
-      const hudY = top - HUD_ROWS * tile * 0.5;
-      text(ctx, title, left + tile * 0.4, hudY, tile * 1.05, theme.text, "left");
-      text(ctx, "Souls  " + state.soulsCollected + " / " + state.soulsTotal,
-        left + (state.cols - 0.4) * tile, hudY, tile * 0.8, theme.accent, "right");
+      if (ui.screen === "title") {
+        popups = [];
+        drawTitle(state, theme, ui, tile, clock);
+        return;
+      }
+      drawHud(state, theme, ui, tile, left, top);
 
       // From here on, draw in tiles and keep everything inside the maze.
       ctx.save();
@@ -736,9 +799,12 @@ App.render = (function () {
           drawFireTimer(ctx, theme, state.fireLeft / fireRules.seconds, fireEnding, animationClock);
         });
       }
-      // When caught, the gravekeeper topples over.
-      const fall = state.mode === "caught"
-        ? Math.min(1, (state.config.caughtSeconds - state.caughtTimeLeft) * 2.5) : 0;
+      // When caught, the gravekeeper topples over. After the last life, for good.
+      let fall = 0;
+      if (state.mode === "gameover") fall = 1;
+      else if (state.mode === "caught") {
+        fall = Math.min(1, (state.config.caughtSeconds - state.caughtTimeLeft) * 2.5);
+      }
       place(playerAt, -fall * Math.PI / 2, function () {
         drawGravekeeper(ctx, state.player, animationClock);
       });
@@ -771,7 +837,16 @@ App.render = (function () {
       });
       ctx.restore();
 
-      const lines = messageFor(state, title);
+      popups = popups.filter(function (popup) { return clock - popup.born < 1; });
+      popups.forEach(function (popup) {
+        const age = clock - popup.born;
+        ctx.globalAlpha = 1 - age * age;
+        text(ctx, popup.text, left + (popup.x + 0.5) * tile, top + (popup.y - 0.3 - age) * tile,
+          tile * 0.8, theme.text, "center");
+        ctx.globalAlpha = 1;
+      });
+
+      const lines = messageFor(state, ui);
       if (lines) {
         const cx = left + state.cols * tile / 2;
         const cy = top + state.rows * tile / 2;
@@ -789,7 +864,7 @@ App.render = (function () {
       }
     }
 
-    return { draw: draw };
+    return { draw: draw, noticeEvents: noticeEvents };
   }
 
   return { create: create };

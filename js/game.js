@@ -1,7 +1,8 @@
 // Game rules. Works on plain data: no drawing, keyboard or browser calls,
 // so this file can be translated to another language on its own.
 //
-// Outside code uses: createGame, command, update, isFleeing.
+// Outside code uses: createGame, applyDifficulty, command, update,
+// isFleeing.
 globalThis.App = globalThis.App || {};
 
 App.game = (function () {
@@ -44,7 +45,23 @@ App.game = (function () {
 
   // ---- Setup ----------------------------------------------------------
 
-  // mode is one of: "ready", "playing", "paused", "caught", "cleared"
+  // A copy of the settings adjusted for one entry of config.difficulties.
+  function applyDifficulty(config, difficulty) {
+    const enemies = {};
+    Object.keys(config.enemies).forEach(function (kind) {
+      const settings = Object.assign({}, config.enemies[kind]);
+      ["speed", "graveSpeed", "retreatSpeed"].forEach(function (key) {
+        if (settings[key]) settings[key] *= difficulty.enemySpeed;
+      });
+      enemies[kind] = settings;
+    });
+    return Object.assign({}, config, {
+      enemies: enemies,
+      holyFire: Object.assign({}, config.holyFire, { seconds: difficulty.fireSeconds })
+    });
+  }
+
+  // mode is one of: "ready", "playing", "paused", "caught", "cleared", "gameover"
   function createGame(level, config) {
     const state = {
       mode: "ready",
@@ -58,6 +75,12 @@ App.game = (function () {
       soulsCollected: 0,
       time: 0,            // seconds of actual play
       stepSeconds: 1 / config.stepsPerSecond,
+      score: 0,
+      lives: config.lives,
+      burnCombo: 0,       // enemies caught during the current holy fire
+      // What happened in the latest step, for sound and effects. Each has a type:
+      // "soul", "fire", "burn", "caught", "gameover" or "cleared".
+      events: [],
       fires: [],          // holy fire not yet taken: { col, row }
       fireLeft: 0,        // seconds of holy fire remaining, 0 when not burning
       timesCaught: 0,
@@ -288,7 +311,13 @@ App.game = (function () {
     if (!state.souls[row][col]) return;
     state.souls[row][col] = false;
     state.soulsCollected++;
-    if (state.soulsCollected === state.soulsTotal) state.mode = "cleared";
+    state.score += state.config.points.soul;
+    state.events.push({ type: "soul" });
+    if (state.soulsCollected === state.soulsTotal) {
+      state.mode = "cleared";
+      state.score += state.config.points.lifeLeft * state.lives;
+      state.events.push({ type: "cleared" });
+    }
   }
 
   // ---- Holy fire ------------------------------------------------------
@@ -305,12 +334,22 @@ App.game = (function () {
     if (index < 0) return;
     state.fires.splice(index, 1);
     state.fireLeft = state.config.holyFire.seconds;
+    state.burnCombo = 0;
+    state.score += state.config.points.fire;
+    state.events.push({ type: "fire", points: state.config.points.fire, x: at.col, y: at.row });
     state.enemies.forEach(function (enemy) {
       if (enemy.phase === "hunting") turnEnemyBack(state, enemy);
     });
   }
 
-  function burn(enemy, settings) {
+  function burn(state, enemy, settings) {
+    const rewards = state.config.points.burn;
+    const points = rewards[Math.min(state.burnCombo, rewards.length - 1)];
+    state.burnCombo++;
+    state.score += points;
+    state.events.push({
+      type: "burn", points: points, combo: state.burnCombo, x: enemy.x, y: enemy.y
+    });
     enemy.phase = "returning";
     enemy.speed = settings.returnSpeed;
     enemy.resting = false;
@@ -533,7 +572,7 @@ App.game = (function () {
       dx = Math.min(dx, Math.abs(state.cols - dx)); // measured through the tunnel too
       const distance = Math.hypot(dx, enemy.y - p.y);
       if (isFleeing(state, enemy)) {
-        if (distance < fire.burnDistance) burn(enemy, fire);
+        if (distance < fire.burnDistance) burn(state, enemy, fire);
         return false;
       }
       return distance < state.config.catchDistance;
@@ -541,6 +580,8 @@ App.game = (function () {
     if (!caught) return;
     state.mode = "caught";
     state.timesCaught++;
+    state.lives--;
+    state.events.push({ type: "caught" });
     state.caughtTimeLeft = state.config.caughtSeconds;
   }
 
@@ -561,6 +602,7 @@ App.game = (function () {
 
   // Advance the game by exactly one fixed step.
   function update(state) {
+    state.events = [];
     [state.player].concat(state.enemies).forEach(function (w) {
       w.prevX = w.x;
       w.prevY = w.y;
@@ -568,8 +610,13 @@ App.game = (function () {
     if (state.mode === "caught") {
       state.caughtTimeLeft -= state.stepSeconds;
       if (state.caughtTimeLeft <= 0) {
-        placeWalkers(state);
-        state.mode = "ready";
+        if (state.lives > 0) {
+          placeWalkers(state);
+          state.mode = "ready";
+        } else {
+          state.mode = "gameover";
+          state.events.push({ type: "gameover" });
+        }
       }
       return;
     }
@@ -584,5 +631,8 @@ App.game = (function () {
     checkCaught(state);
   }
 
-  return { createGame: createGame, command: command, update: update, isFleeing: isFleeing };
+  return {
+    createGame: createGame, applyDifficulty: applyDifficulty,
+    command: command, update: update, isFleeing: isFleeing
+  };
 })();
