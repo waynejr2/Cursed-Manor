@@ -15,6 +15,9 @@ App.themes = {
     stone: { base: "#565269", light: "#716c88", mortar: "#312e40" },
     crypt: { floor: "#17131f", line: "#241e30", coffin: "#4b3340", coffinLid: "#694858", gate: "#a08a56" },
     soul: { core: "#f0fdff", body: "#9be8f2", glow: "110,220,240" },
+    fire: { glow: "255,196,84", outer: "#ff8a2b", inner: "#ffe08a", core: "#fffbe6",
+            bowl: "#8c7b5a", bowlDark: "#5b4f3a" },
+    fleeing: "#fff0c4",   // the undead are bleached toward this by holy fire
     haunt: "178,120,255", // glow of an ornament wall as the ghost passes
     lantern: "255,186,92",
     night: "5,8,22",

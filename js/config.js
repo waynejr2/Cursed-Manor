@@ -17,6 +17,15 @@ App.config = {
   catchDistance: 0.5, // how close, in tiles, an enemy must be to catch you
   caughtSeconds: 1.4, // pause after being caught, before positions reset
 
+  holyFire: {
+    seconds: 7,         // how long the undead flee
+    warningSeconds: 2,  // they flicker for this long before it ends
+    fleeSpeed: 2.8,
+    burnDistance: 0.8,  // how close you must be to catch a fleeing enemy
+    returnSpeed: 9,     // a caught enemy's ashes flying back to the crypt
+    riseSeconds: 3      // rest in the coffin, counted once the fire is out
+  },
+
   // Shared settings:
   //   speed          tiles per second
   //   waitSeconds    time spent in the crypt before coming out

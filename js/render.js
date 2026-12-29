@@ -198,6 +198,66 @@ App.render = (function () {
     circle(ctx, 0, 0.04, 0.055, c.core);
   }
 
+  function drawFlame(ctx, theme, clock, seed, size) {
+    const c = theme.fire;
+    [[1, c.outer], [0.68, c.inner], [0.36, c.core]].forEach(function (layer, i) {
+      const s = size * layer[0];
+      const lean = Math.sin(clock * 9 + seed + i) * 0.12 * s;
+      const height = s * (1.5 + Math.sin(clock * 13 + seed * 2 + i) * 0.15);
+      ctx.fillStyle = layer[1];
+      ctx.beginPath();
+      ctx.moveTo(-s * 0.5, 0);
+      ctx.quadraticCurveTo(-s * 0.55, -height * 0.5, lean, -height);
+      ctx.quadraticCurveTo(s * 0.55, -height * 0.5, s * 0.5, 0);
+      ctx.quadraticCurveTo(0, s * 0.35, -s * 0.5, 0);
+      ctx.fill();
+    });
+  }
+
+  // Holy fire: a flame in a standing bowl.
+  function drawBrazier(ctx, theme, clock, seed) {
+    const c = theme.fire;
+    const pulse = 1 + Math.sin(clock * 4 + seed) * 0.08;
+    circle(ctx, 0, -0.08, 0.72 * pulse, "rgba(" + c.glow + ",0.13)");
+    circle(ctx, 0, -0.08, 0.48 * pulse, "rgba(" + c.glow + ",0.22)");
+    rect(ctx, -0.04, 0.2, 0.08, 0.2, c.bowlDark);
+    polygon(ctx, [[-0.2, 0.44], [0.2, 0.44], [0.08, 0.34], [-0.08, 0.34]], c.bowlDark);
+    ctx.translate(0, 0.12);
+    drawFlame(ctx, theme, clock, seed, 0.4);
+    ctx.translate(0, -0.12);
+    polygon(ctx, [[-0.3, 0.08], [0.3, 0.08], [0.16, 0.27], [-0.16, 0.27]], c.bowl);
+    rect(ctx, -0.32, 0.06, 0.64, 0.06, c.bowlDark);
+  }
+
+  // What is left of a caught enemy: ash and two embers, blown back to the crypt.
+  function drawAshes(ctx, theme, clock) {
+    for (let i = 0; i < 6; i++) {
+      const angle = clock * 5 + i * 1.05;
+      circle(ctx, Math.cos(angle) * 0.2, Math.sin(angle * 1.3) * 0.14, 0.09 + (i % 3) * 0.03,
+        "rgba(150,146,160,0.4)");
+    }
+    circle(ctx, -0.08, -0.02, 0.05, theme.fire.outer);
+    circle(ctx, 0.08, -0.02, 0.05, theme.fire.outer);
+    circle(ctx, -0.08, -0.02, 0.022, theme.fire.core);
+    circle(ctx, 0.08, -0.02, 0.022, theme.fire.core);
+  }
+
+  // Holy fire around the gravekeeper, with a ring that runs down with the time left.
+  function drawFireTimer(ctx, theme, share, warning, clock) {
+    const c = theme.fire;
+    const strength = warning ? 0.35 + 0.3 * Math.sin(clock * 20) : 1;
+    circle(ctx, 0, 0, 0.75, "rgba(" + c.glow + "," + 0.22 * strength + ")");
+    ctx.lineWidth = 0.08;
+    ctx.strokeStyle = "rgba(" + c.glow + ",0.25)";
+    ctx.beginPath();
+    ctx.arc(0, 0, 0.75, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.strokeStyle = c.inner;
+    ctx.beginPath();
+    ctx.arc(0, 0, 0.75, -Math.PI / 2, -Math.PI / 2 + share * Math.PI * 2);
+    ctx.stroke();
+  }
+
   function drawGravekeeper(ctx, player, clock) {
     const stride = player.moving ? Math.sin(clock * 16) : 0;
     const side = player.dir === "left" ? -1 : 1;
@@ -561,6 +621,30 @@ App.render = (function () {
     const ctx = canvas.getContext("2d");
     const mazeCanvas = document.createElement("canvas"); // the maze, drawn once per size
     let mazeKey = "";
+    const spriteCanvas = document.createElement("canvas"); // for recoloring one character
+
+    // Draw a character bleached toward one color. Its shape stays recognizable.
+    function drawTinted(tile, color, amount, drawIt) {
+      const size = tile * 2;
+      if (spriteCanvas.width !== size) {
+        spriteCanvas.width = size;
+        spriteCanvas.height = size;
+      }
+      const s = spriteCanvas.getContext("2d");
+      s.setTransform(1, 0, 0, 1, 0, 0);
+      s.clearRect(0, 0, size, size);
+      s.save();
+      s.setTransform(tile, 0, 0, tile, tile, tile);
+      drawIt(s);
+      s.restore();
+      s.globalCompositeOperation = "source-atop";
+      s.globalAlpha = amount;
+      s.fillStyle = color;
+      s.fillRect(0, 0, size, size);
+      s.globalAlpha = 1;
+      s.globalCompositeOperation = "source-over";
+      ctx.drawImage(spriteCanvas, -1, -1, 2, 2);
+    }
 
     // Match the canvas to the window and return the size of a tile in real pixels.
     function fit(state) {
@@ -627,6 +711,13 @@ App.render = (function () {
         }
       }
 
+      state.fires.forEach(function (fire) {
+        ctx.save();
+        ctx.translate(fire.col + 0.5, fire.row + 0.5);
+        drawBrazier(ctx, theme, clock, fire.col + fire.row);
+        ctx.restore();
+      });
+
       // Drawn three times so both halves show while passing through the tunnel.
       const animationClock = state.mode === "playing" ? clock : 0;
       const place = function (at, tilt, drawIt) {
@@ -638,6 +729,13 @@ App.render = (function () {
           ctx.restore();
         });
       };
+      const fireRules = state.config.holyFire;
+      const fireEnding = state.fireLeft < fireRules.warningSeconds;
+      if (state.fireLeft > 0) {
+        place(playerAt, 0, function () {
+          drawFireTimer(ctx, theme, state.fireLeft / fireRules.seconds, fireEnding, animationClock);
+        });
+      }
       // When caught, the gravekeeper topples over.
       const fall = state.mode === "caught"
         ? Math.min(1, (state.config.caughtSeconds - state.caughtTimeLeft) * 2.5) : 0;
@@ -653,7 +751,22 @@ App.render = (function () {
         if (grave) drawHauntedGrave(ctx, theme, grave);
         place(at, 0, function () {
           if (grave) ctx.globalAlpha = 1 - grave.depth * 0.5;
-          enemyArt[enemy.kind](ctx, enemy, enemy.resting ? 0 : animationClock);
+          const art = enemyArt[enemy.kind];
+          const artClock = enemy.resting ? 0 : animationClock;
+          if (enemy.phase === "returning") {
+            drawAshes(ctx, theme, animationClock);
+          } else if (App.game.isFleeing(state, enemy)) {
+            // Flickers back to normal colors as the fire runs out.
+            const normal = fireEnding && Math.floor(state.fireLeft * 8) % 2 === 1;
+            ctx.translate(normal ? 0 : Math.sin(animationClock * 45) * 0.025, 0);
+            drawTinted(tile, theme.fleeing, normal ? 0 : 0.72, function (s) { art(s, enemy, artClock); });
+            if (!normal) {
+              ctx.translate(0.02, -0.4);
+              drawFlame(ctx, theme, animationClock, enemy.home.col, 0.2);
+            }
+          } else {
+            art(ctx, enemy, artClock);
+          }
         });
       });
       ctx.restore();

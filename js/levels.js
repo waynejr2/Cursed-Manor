@@ -7,7 +7,7 @@
 //   =  crypt gate (closed to the player)
 //   c  crypt interior
 //   .  path with a soul
-//   o  path reserved for holy fire (empty until stage 4)
+//   o  path with holy fire
 //   P  player start
 //   (space) empty path
 //

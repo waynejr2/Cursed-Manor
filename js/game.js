@@ -1,7 +1,7 @@
 // Game rules. Works on plain data: no drawing, keyboard or browser calls,
 // so this file can be translated to another language on its own.
 //
-// Outside code uses: createGame, command, update.
+// Outside code uses: createGame, command, update, isFleeing.
 globalThis.App = globalThis.App || {};
 
 App.game = (function () {
@@ -58,6 +58,8 @@ App.game = (function () {
       soulsCollected: 0,
       time: 0,            // seconds of actual play
       stepSeconds: 1 / config.stepsPerSecond,
+      fires: [],          // holy fire not yet taken: { col, row }
+      fireLeft: 0,        // seconds of holy fire remaining, 0 when not burning
       timesCaught: 0,
       caughtTimeLeft: 0,  // counts down while mode is "caught"
       cryptExit: null,
@@ -71,6 +73,7 @@ App.game = (function () {
         const symbol = state.grid[row][col];
         state.souls[row].push(symbol === ".");
         if (symbol === ".") state.soulsTotal++;
+        if (symbol === "o") state.fires.push({ col: col, row: row });
       }
     }
     state.cryptExit = findCryptExit(state);
@@ -78,8 +81,9 @@ App.game = (function () {
     return state;
   }
 
-  // Put everyone at their starting places. Collected souls stay collected.
+  // Put everyone at their starting places. Souls and fires taken stay taken.
   function placeWalkers(state) {
+    state.fireLeft = 0;
     for (let row = 0; row < state.rows; row++) {
       const col = state.grid[row].indexOf("P");
       if (col >= 0) state.player = createWalker(col, row, state.config.playerSpeed);
@@ -96,7 +100,10 @@ App.game = (function () {
       enemy.resting = false;                  // skeleton only
       enemy.paceLeft = settings.dashSeconds || 0;
       enemy.dir = "up";
-      enemy.phase = "waiting";  // then "leaving" the crypt, then "hunting"
+      // "waiting" in the crypt, "leaving" it, then "hunting". If caught during
+      // holy fire: "returning" to the crypt, then "waiting" again.
+      enemy.phase = "waiting";
+      enemy.coffin = { col: start.col, row: start.row };
       enemy.waitLeft = settings.waitSeconds;
       return enemy;
     });
@@ -214,7 +221,7 @@ App.game = (function () {
 
   function enemyNear(state, col, row, tiles) {
     return state.enemies.some(function (enemy) {
-      return enemy.phase === "hunting" && Math.hypot(enemy.x - col, enemy.y - row) < tiles;
+      return enemy.phase === "hunting" && !isFleeing(state, enemy) && Math.hypot(enemy.x - col, enemy.y - row) < tiles;
     });
   }
 
@@ -284,6 +291,64 @@ App.game = (function () {
     if (state.soulsCollected === state.soulsTotal) state.mode = "cleared";
   }
 
+  // ---- Holy fire ------------------------------------------------------
+
+  function isFleeing(state, enemy) {
+    return state.fireLeft > 0 && (enemy.phase === "hunting" || enemy.phase === "leaving");
+  }
+
+  function takeFire(state) {
+    const at = tileOf(state.player);
+    const index = state.fires.findIndex(function (fire) {
+      return fire.col === at.col && fire.row === at.row;
+    });
+    if (index < 0) return;
+    state.fires.splice(index, 1);
+    state.fireLeft = state.config.holyFire.seconds;
+    state.enemies.forEach(function (enemy) {
+      if (enemy.phase === "hunting") turnEnemyBack(state, enemy);
+    });
+  }
+
+  function burn(enemy, settings) {
+    enemy.phase = "returning";
+    enemy.speed = settings.returnSpeed;
+    enemy.resting = false;
+    enemy.retreating = false;
+  }
+
+  // First step of the shortest route back to the coffin, through the gate.
+  function chooseWayHome(state, enemy) {
+    const goal = enemy.coffin;
+    if (enemy.col === goal.col && enemy.row === goal.row) {
+      enemy.phase = "waiting";
+      enemy.waitLeft = state.config.holyFire.riseSeconds;
+      enemy.moving = false;
+      enemy.dir = "up";
+      return;
+    }
+    // Spread out from the coffin until the enemy is reached.
+    const seen = {};
+    const queue = [goal];
+    seen[goal.col + "," + goal.row] = true;
+    for (let i = 0; i < queue.length; i++) {
+      const tile = queue[i];
+      for (const name of DIR_NAMES) {
+        const col = wrapCol(state, tile.col + DIRS[name].dx);
+        const row = tile.row + DIRS[name].dy;
+        if (col === enemy.col && row === enemy.row) {
+          enemy.dir = DIRS[name].opposite;
+          enemy.moving = true;
+          return;
+        }
+        const key = col + "," + row;
+        if (seen[key] || !canEnter(state, col, row, WALLS)) continue;
+        seen[key] = true;
+        queue.push({ col: col, row: row });
+      }
+    }
+  }
+
   // ---- Enemies --------------------------------------------------------
 
   function tileOf(walker) {
@@ -324,14 +389,22 @@ App.game = (function () {
 
     // Straight for the player from afar, directly away when retreating.
     vampire: function (state, enemy) {
-      const at = tileOf(state.player);
-      if (!enemy.retreating) return at;
-      return {
-        col: enemy.col + (enemy.col - at.col) * 10,
-        row: enemy.row + (enemy.row - at.row) * 10
-      };
+      return enemy.retreating ? awayFromPlayer(state, enemy) : tileOf(state.player);
     }
   };
+
+  function awayFromPlayer(state, enemy) {
+    const at = tileOf(state.player);
+    return {
+      col: enemy.col + (enemy.col - at.col) * 10,
+      row: enemy.row + (enemy.row - at.row) * 10
+    };
+  }
+
+  // A ghost inside a grave, or just coming out, finishes crossing instead.
+  function turnEnemyBack(state, enemy) {
+    if (!isGrave(state, enemy.col, enemy.row)) turnBack(state, enemy);
+  }
 
   // Each enemy swaps between chasing and wandering on its own schedule, and
   // turns back when it does: the player's cue that it changed its mind.
@@ -340,19 +413,22 @@ App.game = (function () {
     if (enemy.moodLeft > 0) return;
     enemy.wandering = !enemy.wandering;
     enemy.moodLeft = enemy.wandering ? settings.wanderSeconds : settings.chaseSeconds;
-    turnBack(state, enemy);
+    turnEnemyBack(state, enemy);
   }
 
-  // Ways of moving that only one kind of enemy has. Run every step outside the crypt.
-  const HABITS = {
-    ghost: function (state, enemy, settings) {
-      const at = tileOf(enemy);
-      const inGrave = isGrave(state, at.col, at.row);
-      enemy.speed = inGrave ? settings.graveSpeed : settings.speed;
-      if (inGrave) enemy.graveRestLeft = settings.graveRestSeconds;
-      else enemy.graveRestLeft -= state.stepSeconds;
-    },
+  // Hunting or fleeing, a ghost is slow inside a grave and must rest after it.
+  function hauntGraves(state, ghost, settings) {
+    const at = tileOf(ghost);
+    if (isGrave(state, at.col, at.row)) {
+      ghost.speed = settings.graveSpeed;
+      ghost.graveRestLeft = settings.graveRestSeconds;
+    } else {
+      ghost.graveRestLeft -= state.stepSeconds;
+    }
+  }
 
+  // Ways of moving that only one kind of enemy has. Run every step while hunting.
+  const HABITS = {
     skeleton: function (state, enemy, settings) {
       enemy.paceLeft -= state.stepSeconds;
       if (enemy.paceLeft > 0) return;
@@ -367,7 +443,7 @@ App.game = (function () {
       if (!enemy.retreating && distance < settings.retreatTiles) {
         enemy.retreating = true;
         const approaching = dx * DIRS[enemy.dir].dx + dy * DIRS[enemy.dir].dy > 0;
-        if (approaching) turnBack(state, enemy);
+        if (approaching) turnEnemyBack(state, enemy);
       } else if (enemy.retreating && distance > settings.returnTiles) {
         enemy.retreating = false;
       }
@@ -395,6 +471,7 @@ App.game = (function () {
     const leaving = enemy.phase === "leaving";
     let target;
     if (leaving) target = exit;
+    else if (isFleeing(state, enemy)) target = awayFromPlayer(state, enemy);
     else if (enemy.wandering && !enemy.retreating) target = enemy.home;
     else target = TARGETS[enemy.kind](state, enemy);
     let blocked = WALLS_AND_CRYPT;
@@ -422,26 +499,44 @@ App.game = (function () {
   }
 
   function moveEnemy(state, enemy) {
+    if (enemy.phase === "returning") {
+      moveWalker(state, enemy, chooseWayHome);
+      return;
+    }
     if (enemy.phase === "waiting") {
+      if (state.fireLeft > 0) return; // nobody rises while holy fire burns
       enemy.waitLeft -= state.stepSeconds;
       if (enemy.waitLeft > 0) return;
       enemy.phase = "leaving";
     }
-    if (enemy.phase === "hunting") {
-      const settings = state.config.enemies[enemy.kind];
+    const settings = state.config.enemies[enemy.kind];
+    enemy.speed = settings.speed;
+    if (isFleeing(state, enemy)) {
+      enemy.speed = state.config.holyFire.fleeSpeed;
+      enemy.resting = false;
+      enemy.retreating = false;
+    } else if (enemy.phase === "hunting") {
       updateMood(state, enemy, settings);
       if (HABITS[enemy.kind]) HABITS[enemy.kind](state, enemy, settings);
       if (enemy.resting) return;
     }
+    if (enemy.kind === "ghost") hauntGraves(state, enemy, settings);
     moveWalker(state, enemy, chooseEnemyDirection);
   }
 
   function checkCaught(state) {
     const p = state.player;
+    const fire = state.config.holyFire;
     const caught = state.enemies.some(function (enemy) {
+      if (enemy.phase === "returning") return false;
       let dx = Math.abs(enemy.x - p.x);
       dx = Math.min(dx, Math.abs(state.cols - dx)); // measured through the tunnel too
-      return Math.hypot(dx, enemy.y - p.y) < state.config.catchDistance;
+      const distance = Math.hypot(dx, enemy.y - p.y);
+      if (isFleeing(state, enemy)) {
+        if (distance < fire.burnDistance) burn(enemy, fire);
+        return false;
+      }
+      return distance < state.config.catchDistance;
     });
     if (!caught) return;
     state.mode = "caught";
@@ -483,9 +578,11 @@ App.game = (function () {
     movePlayer(state);
     collectSoul(state);
     if (state.mode !== "playing") return; // that was the last soul
+    state.fireLeft = Math.max(0, state.fireLeft - state.stepSeconds);
+    takeFire(state);
     state.enemies.forEach(function (enemy) { moveEnemy(state, enemy); });
     checkCaught(state);
   }
 
-  return { createGame: createGame, command: command, update: update };
+  return { createGame: createGame, command: command, update: update, isFleeing: isFleeing };
 })();
