@@ -2,7 +2,8 @@
 //
 // Maze symbols:
 //   #  wall             F  outer boundary wall
-//   G  ornament wall    S  crypt wall
+//   G  ornament wall (only the ghost can pass)
+//   S  crypt wall
 //   =  crypt gate (closed to the player)
 //   c  crypt interior
 //   .  path with a soul
@@ -17,9 +18,13 @@ App.levels = [
   {
     name: "The Manor Grounds",
     theme: "grounds",
-    // Where each enemy rises, inside the crypt. Columns and rows count from 0.
+    // Where each enemy rises inside the crypt, and the corner it wanders to.
+    // Columns and rows count from 0.
     enemies: [
-      { kind: "zombie", col: 9, row: 10 }
+      { kind: "zombie",   col: 9,  row: 10, home: { col: 1,  row: 1 } },
+      { kind: "ghost",    col: 11, row: 10, home: { col: 19, row: 1 } },
+      { kind: "skeleton", col: 7,  row: 10, home: { col: 1,  row: 19 } },
+      { kind: "vampire",  col: 13, row: 10, home: { col: 19, row: 19 } }
     ],
     maze: [
       "FFFFFFFFFFFFFFFFFFFFF",
@@ -40,7 +45,7 @@ App.levels = [
       "F.....#...#...#.....F",
       "F##.#.#G#.#.#G#.#.##F",
       "Fo..#.....P.....#..oF",
-      "F.##G##.#####.##G##.F",
+      "F.#G###.#####.###G#.F",
       "F...................F",
       "FFFFFFFFFFFFFFFFFFFFF"
     ]

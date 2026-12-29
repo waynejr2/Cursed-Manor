@@ -330,7 +330,155 @@ App.render = (function () {
     ctx.restore();
   }
 
-  const enemyArt = { zombie: drawZombie };
+  function drawShadow(ctx, width) {
+    ctx.fillStyle = "rgba(0,0,0,0.4)";
+    ctx.beginPath();
+    ctx.ellipse(0, 0.47, width, 0.1, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Which way a character faces, as small offsets for eyes and head.
+  function facing(walker) {
+    return {
+      side: walker.dir === "left" ? -1 : 1,
+      sideways: walker.dir === "left" || walker.dir === "right",
+      back: walker.dir === "up" && walker.phase !== "waiting"
+    };
+  }
+
+  // A veiled mourner, drifting above the ground.
+  function drawGhost(ctx, ghost, clock) {
+    const f = facing(ghost);
+    const drift = Math.sin(clock * 3);
+    const look = f.sideways ? 0.06 : 0;
+    drawShadow(ctx, 0.2);
+    ctx.scale(f.side, 1);
+    ctx.translate(0, -0.07 + drift * 0.04);
+    circle(ctx, 0, -0.05, 0.5, "rgba(200,170,255,0.12)");
+
+    // Gown narrowing into a trailing wisp
+    const trail = f.sideways ? -0.26 : drift * 0.08;
+    ctx.fillStyle = "rgba(190,168,240,0.9)";
+    ctx.beginPath();
+    ctx.moveTo(-0.17, -0.12);
+    ctx.quadraticCurveTo(-0.34, 0.2, trail - 0.08, 0.5);
+    ctx.quadraticCurveTo(trail + 0.06, 0.36, trail + 0.16, 0.44);
+    ctx.quadraticCurveTo(0.32, 0.2, 0.17, -0.12);
+    ctx.fill();
+
+    // Long sleeves
+    polygon(ctx, [[-0.15, -0.06], [-0.38, 0.1 + drift * 0.03], [-0.3, 0.22], [-0.12, 0.1]], "#cdbbf5");
+    polygon(ctx, [[0.15, -0.06], [0.38, 0.1 - drift * 0.03], [0.3, 0.22], [0.12, 0.1]], "#cdbbf5");
+
+    // Veil and face
+    polygon(ctx, [[-0.13, -0.48], [0.13, -0.48], [0.25, -0.2], [0.27, 0.06], [-0.27, 0.06], [-0.25, -0.2]], "#e9e0ff");
+    circle(ctx, 0, -0.38, 0.17, "#e9e0ff");
+    if (!f.back) {
+      circle(ctx, look, -0.26, 0.15, "#4a3a72");
+      circle(ctx, look - 0.06, -0.28, 0.035, "#ffffff");
+      circle(ctx, look + 0.06, -0.28, 0.035, "#ffffff");
+      circle(ctx, look, -0.19, 0.03 + Math.abs(drift) * 0.01, "#1c1433");
+    }
+    // Crown of dead flowers
+    for (let i = 0; i < 4; i++) {
+      circle(ctx, -0.15 + i * 0.1, -0.46 - (i === 1 || i === 2 ? 0.05 : 0), 0.05, i % 2 ? "#8a4a78" : "#b0689a");
+    }
+  }
+
+  function drawSkeleton(ctx, skeleton, clock) {
+    const f = facing(skeleton);
+    const step = Math.sin(clock * 13);
+    const bone = "#efe8d2", shade = "#b5ab90", dark = "#262230";
+    const look = f.sideways ? 0.05 : 0;
+    drawShadow(ctx, 0.28);
+    ctx.scale(f.side, 1);
+
+    // Legs and pelvis
+    rect(ctx, -0.12, 0.2, 0.06, 0.25 - Math.max(0, step) * 0.08, bone);
+    rect(ctx, 0.06, 0.2, 0.06, 0.25 - Math.max(0, -step) * 0.08, bone);
+    rect(ctx, -0.15, 0.41 - Math.max(0, step) * 0.08, 0.13, 0.05, shade);
+    rect(ctx, 0.05, 0.41 - Math.max(0, -step) * 0.08, 0.13, 0.05, shade);
+    rect(ctx, -0.14, 0.16, 0.28, 0.07, shade);
+    ctx.translate(0, -Math.abs(step) * 0.03);
+
+    // Ribs over a dark gap, so the bones read against any floor
+    rect(ctx, -0.18, -0.12, 0.36, 0.28, dark);
+    rect(ctx, -0.03, -0.14, 0.06, 0.32, bone);
+    for (let i = 0; i < 3; i++) rect(ctx, -0.18 + i * 0.02, -0.11 + i * 0.09, 0.36 - i * 0.04, 0.05, bone);
+
+    // Swinging arms
+    [-1, 1].forEach(function (arm) {
+      ctx.save();
+      ctx.translate(arm * 0.2, -0.1);
+      ctx.rotate(-arm * 0.35 + step * arm * 0.35);
+      rect(ctx, -0.03, 0, 0.06, 0.3, bone);
+      circle(ctx, 0, 0.31, 0.05, shade);
+      ctx.restore();
+    });
+
+    // Skull
+    circle(ctx, look * 0.5, -0.33, 0.2, bone);
+    rect(ctx, -0.11 + look, -0.22, 0.22, 0.12, bone);
+    if (f.back) {
+      rect(ctx, -0.01, -0.45, 0.02, 0.16, shade); // crack
+    } else {
+      circle(ctx, -0.08 + look, -0.32, 0.065, dark);
+      circle(ctx, 0.08 + look, -0.32, 0.065, dark);
+      circle(ctx, -0.08 + look, -0.32, 0.028, "#ff9a3d");
+      circle(ctx, 0.08 + look, -0.32, 0.028, "#ff9a3d");
+      polygon(ctx, [[look, -0.27], [look + 0.03, -0.21], [look - 0.03, -0.21]], dark);
+      for (let i = 0; i < 4; i++) rect(ctx, -0.085 + look + i * 0.05, -0.17, 0.018, 0.07, dark);
+    }
+  }
+
+  function drawVampire(ctx, vampire, clock) {
+    const f = facing(vampire);
+    const sway = Math.sin(clock * 6) * 0.03;
+    const look = f.sideways ? 0.05 : 0;
+    const cape = "#8e1730", capeDark = "#5c0f24", hair = "#17121f", skin = "#e6dcea";
+    drawShadow(ctx, 0.34);
+    ctx.scale(f.side, 1);
+
+    // Tall collar, then the cape spreading behind
+    polygon(ctx, [[-0.1, -0.02], [-0.3, -0.4], [-0.02, -0.18], [0.02, -0.18], [0.3, -0.4], [0.1, -0.02]], cape);
+    polygon(ctx, [[-0.17, -0.14], [0.17, -0.14], [0.38 + sway, 0.38], [0.2, 0.44], [0.08, 0.38],
+      [-0.08, 0.44], [-0.2, 0.38], [-0.38 + sway, 0.42]], f.back ? cape : capeDark);
+
+    if (f.back) {
+      rect(ctx, -0.01, -0.1, 0.02, 0.48, capeDark);
+    } else {
+      // Suit, shirt and medallion between the folds
+      polygon(ctx, [[-0.12, -0.14], [0.12, -0.14], [0.14, 0.42], [-0.14, 0.42]], "#221c2e");
+      polygon(ctx, [[-0.06, -0.14], [0.06, -0.14], [0, 0.12]], "#f1ecf5");
+      circle(ctx, 0, -0.03, 0.035, "#e0b04a");
+      polygon(ctx, [[-0.17, -0.14], [-0.11, -0.14], [-0.17, 0.42], [-0.38 + sway, 0.42]], cape);
+      polygon(ctx, [[0.17, -0.14], [0.11, -0.14], [0.17, 0.4], [0.38 + sway, 0.38]], cape);
+    }
+
+    // Head with slicked hair and a widow's peak
+    circle(ctx, 0, -0.34, 0.18, hair);
+    if (!f.back) {
+      polygon(ctx, [[-0.15 + look, -0.38], [-0.05 + look, -0.42], [look, -0.35], [0.05 + look, -0.42],
+        [0.15 + look, -0.38], [0.11 + look, -0.2], [look, -0.13], [-0.11 + look, -0.2]], skin);
+      circle(ctx, -0.06 + look, -0.3, 0.032, "#ff2d3f");
+      circle(ctx, 0.06 + look, -0.3, 0.032, "#ff2d3f");
+      rect(ctx, -0.05 + look, -0.21, 0.1, 0.02, "#6d1326");
+      polygon(ctx, [[-0.045 + look, -0.2], [-0.015 + look, -0.2], [-0.03 + look, -0.14]], "#ffffff");
+      polygon(ctx, [[0.015 + look, -0.2], [0.045 + look, -0.2], [0.03 + look, -0.14]], "#ffffff");
+    }
+  }
+
+  const enemyArt = {
+    zombie: drawZombie, ghost: drawGhost, skeleton: drawSkeleton, vampire: drawVampire
+  };
+
+  // A small arrow showing the turn being remembered, so every key press is seen.
+  function drawRememberedTurn(ctx, theme, player) {
+    if (player.wanted === player.dir) return;
+    const angle = { right: 0, down: Math.PI / 2, left: Math.PI, up: -Math.PI / 2 }[player.wanted];
+    ctx.rotate(angle);
+    polygon(ctx, [[0.62, -0.17], [0.86, 0], [0.62, 0.17], [0.69, 0]], theme.accent);
+  }
 
   // ---- Light and text -----------------------------------------------------
 
@@ -382,6 +530,29 @@ App.render = (function () {
       x: fromX + (walker.x - fromX) * blend + 0.5,
       y: walker.prevY + (walker.y - walker.prevY) * blend + 0.5
     };
+  }
+
+  // The grave a ghost is passing through, if any, and how deep it is inside:
+  // just above 0 at the edge, 1 at the center.
+  function graveAround(state, at) {
+    const col = Math.floor(at.x);
+    const y = at.y - 0.5;
+    let found = null;
+    [Math.floor(y), Math.ceil(y)].forEach(function (row) {
+      if (!state.grid[row] || state.grid[row][col] !== "G") return;
+      const depth = 1 - Math.hypot(at.x - 0.5 - col, y - row);
+      if (depth > 0) found = { col: col, row: row, depth: depth };
+    });
+    return found;
+  }
+
+  function drawHauntedGrave(ctx, theme, grave) {
+    const x = grave.col + 0.5, y = grave.row + 0.5;
+    const g = ctx.createRadialGradient(x, y, 0.1, x, y, 1);
+    g.addColorStop(0, "rgba(" + theme.haunt + "," + 0.85 * grave.depth + ")");
+    g.addColorStop(1, "rgba(" + theme.haunt + ",0)");
+    ctx.fillStyle = g;
+    ctx.fillRect(x - 1, y - 1, 2, 2);
   }
 
   // ---- Renderer -------------------------------------------------------------
@@ -473,9 +644,16 @@ App.render = (function () {
       place(playerAt, -fall * Math.PI / 2, function () {
         drawGravekeeper(ctx, state.player, animationClock);
       });
+      if (state.mode === "playing") {
+        place(playerAt, 0, function () { drawRememberedTurn(ctx, theme, state.player); });
+      }
       state.enemies.forEach(function (enemy) {
-        place(positionOf(enemy, blend, state.cols), 0, function () {
-          enemyArt[enemy.kind](ctx, enemy, animationClock);
+        const at = positionOf(enemy, blend, state.cols);
+        const grave = enemy.kind === "ghost" ? graveAround(state, at) : null;
+        if (grave) drawHauntedGrave(ctx, theme, grave);
+        place(at, 0, function () {
+          if (grave) ctx.globalAlpha = 1 - grave.depth * 0.5;
+          enemyArt[enemy.kind](ctx, enemy, enemy.resting ? 0 : animationClock);
         });
       });
       ctx.restore();

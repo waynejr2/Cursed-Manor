@@ -14,6 +14,8 @@ App.game = (function () {
   const DIR_NAMES = ["up", "left", "down", "right"]; // order also settles ties
   const WALLS = "#FGS";
   const WALLS_AND_CRYPT = "#FGS=c";
+  const GRAVE = "G";
+  const GHOST_BLOCKED = "#FS=c"; // everything but graves
 
   // ---- Maze -----------------------------------------------------------
 
@@ -25,6 +27,10 @@ App.game = (function () {
   function canEnter(state, col, row, blocked) {
     if (row < 0 || row >= state.rows) return false;
     return !blocked.includes(state.grid[row][wrapCol(state, col)]);
+  }
+
+  function isGrave(state, col, row) {
+    return state.grid[row][wrapCol(state, col)] === GRAVE;
   }
 
   // The gate is where enemies head when leaving the crypt: the path just above it.
@@ -82,6 +88,13 @@ App.game = (function () {
       const settings = state.config.enemies[start.kind];
       const enemy = createWalker(start.col, start.row, settings.speed);
       enemy.kind = start.kind;
+      enemy.home = start.home;
+      enemy.wandering = false;
+      enemy.moodLeft = settings.chaseSeconds; // until it swaps chasing and wandering
+      enemy.retreating = false;               // vampire only
+      enemy.graveRestLeft = 0;                // ghost only
+      enemy.resting = false;                  // skeleton only
+      enemy.paceLeft = settings.dashSeconds || 0;
       enemy.dir = "up";
       enemy.phase = "waiting";  // then "leaving" the crypt, then "hunting"
       enemy.waitLeft = settings.waitSeconds;
@@ -95,8 +108,11 @@ App.game = (function () {
       col: col, row: row,
       dir: "left",
       wanted: "left",     // the remembered turn
+      wantedNext: null,   // a second turn, pressed before the first was taken
+      justTurned: false,  // true from a turn until the next tile
       moving: false,
       progress: 0,        // 0..1 of the way to the next tile
+      cutX: 0, cutY: 0,   // distance off the path while cutting a corner
       speed: speed,
       x: col, y: row,     // exact position in tiles
       prevX: col, prevY: row
@@ -104,6 +120,11 @@ App.game = (function () {
   }
 
   // ---- Movement -------------------------------------------------------
+
+  function towardZero(value, amount) {
+    if (value > 0) return Math.max(0, value - amount);
+    return Math.min(0, value + amount);
+  }
 
   // Move one step. choose(state, walker) is called at each tile center and
   // sets walker.dir and walker.moving.
@@ -121,10 +142,24 @@ App.game = (function () {
         w.col = wrapCol(state, w.col + DIRS[w.dir].dx);
         w.row += DIRS[w.dir].dy;
         w.progress = 0;
+        w.justTurned = false;
       }
     }
-    w.x = w.col + DIRS[w.dir].dx * w.progress;
-    w.y = w.row + DIRS[w.dir].dy * w.progress;
+    w.cutX = towardZero(w.cutX, w.speed * state.stepSeconds);
+    w.cutY = towardZero(w.cutY, w.speed * state.stepSeconds);
+    w.x = w.col + DIRS[w.dir].dx * w.progress + w.cutX;
+    w.y = w.row + DIRS[w.dir].dy * w.progress + w.cutY;
+  }
+
+  // Turn around on the spot, even part of the way between two tiles.
+  function turnBack(state, w) {
+    if (w.progress > 0) {
+      w.col = wrapCol(state, w.col + DIRS[w.dir].dx);
+      w.row += DIRS[w.dir].dy;
+      w.progress = 1 - w.progress;
+    }
+    w.dir = DIRS[w.dir].opposite;
+    w.justTurned = false;
   }
 
   // At the center of a tile: take the remembered turn if it is open,
@@ -133,6 +168,7 @@ App.game = (function () {
     const wanted = DIRS[p.wanted];
     const ahead = DIRS[p.dir];
     if (canEnter(state, p.col + wanted.dx, p.row + wanted.dy, WALLS_AND_CRYPT)) {
+      if (p.dir !== p.wanted) p.justTurned = true;
       p.dir = p.wanted;
       p.moving = true;
     } else if (!canEnter(state, p.col + ahead.dx, p.row + ahead.dy, WALLS_AND_CRYPT)) {
@@ -140,18 +176,103 @@ App.game = (function () {
     }
   }
 
+  // Is there an opening toward dirName, "tiles" ahead of the walker's current
+  // tile (negative is behind), with a clear path to it?
+  function openingAt(state, w, dirName, tiles) {
+    const along = DIRS[w.dir];
+    const turn = DIRS[dirName];
+    const sign = tiles < 0 ? -1 : 1;
+    for (let i = 1; i <= Math.abs(tiles); i++) {
+      if (!canEnter(state, w.col + along.dx * i * sign, w.row + along.dy * i * sign, WALLS_AND_CRYPT)) {
+        return false;
+      }
+    }
+    return canEnter(state, w.col + along.dx * tiles + turn.dx,
+      w.row + along.dy * tiles + turn.dy, WALLS_AND_CRYPT);
+  }
+
+  // Turn without being exactly at the center of the opening. The walker is put
+  // on the new path at once, and cutX/cutY hold how far off it is; that shrinks
+  // to nothing as it moves, which rounds the corner.
+  function cutCorner(state, p, atNextTile) {
+    const ahead = DIRS[p.dir];
+    const past = atNextTile ? p.progress - 1 : p.progress; // beyond the opening
+    if (atNextTile) {
+      p.col = wrapCol(state, p.col + ahead.dx);
+      p.row += ahead.dy;
+    }
+    p.cutX += ahead.dx * past;
+    p.cutY += ahead.dy * past;
+    p.dir = p.wanted;
+    p.progress = 0;
+    p.justTurned = true;
+  }
+
+  function isTurn(p, name) {
+    return name !== p.dir && name !== DIRS[p.dir].opposite;
+  }
+
+  function enemyNear(state, col, row, tiles) {
+    return state.enemies.some(function (enemy) {
+      return enemy.phase === "hunting" && Math.hypot(enemy.x - col, enemy.y - row) < tiles;
+    });
+  }
+
+  // Decide what a direction key means at the moment it is pressed.
+  function pressDirection(state, name) {
+    const p = state.player;
+
+    // Two quick turns: finish the one about to happen, then take this one.
+    const turnIsNext = p.moving && p.progress > 0 && isTurn(p, p.wanted) &&
+      openingAt(state, p, p.wanted, 1);
+    if (turnIsNext && name !== p.wanted && name !== DIRS[p.dir].opposite) {
+      p.wantedNext = name;
+      return;
+    }
+
+    p.wanted = name;
+    p.wantedNext = null;
+    if (!p.moving || !isTurn(p, name)) return;
+
+    const comingUp = openingAt(state, p, name, 1) || openingAt(state, p, name, 2);
+    const here = openingAt(state, p, name, 0);
+    if (p.progress === 0 && here) return; // taken on the next step anyway
+
+    // Just past the opening: turn now. (Straight after a turn, "here" is the
+    // corridor just left, so an opening ahead is the likelier meaning.)
+    if (here && p.progress <= state.config.lateTurn && !(p.justTurned && comingUp)) {
+      cutCorner(state, p, false);
+      return;
+    }
+
+    // Further past it, and no such turn ahead: step back to it.
+    if (comingUp) return;
+    let back = null;
+    if (here) back = 0;
+    else if (!p.justTurned && openingAt(state, p, name, -1)) back = 1;
+    if (back === null || p.progress + back > state.config.goBackTiles) return;
+    const missedCol = p.col - DIRS[p.dir].dx * back;
+    const missedRow = p.row - DIRS[p.dir].dy * back;
+    if (enemyNear(state, missedCol, missedRow, state.config.goBackSafeTiles)) return;
+    turnBack(state, p);
+  }
+
   function movePlayer(state) {
     const p = state.player;
 
     // Turning back is allowed anywhere, not only at tile centers.
-    if (p.progress > 0 && p.wanted === DIRS[p.dir].opposite) {
-      p.col = wrapCol(state, p.col + DIRS[p.dir].dx);
-      p.row += DIRS[p.dir].dy;
-      p.progress = 1 - p.progress;
-      p.dir = p.wanted;
+    if (p.progress > 0 && p.wanted === DIRS[p.dir].opposite) turnBack(state, p);
+    if (p.progress > 0 && isTurn(p, p.wanted) &&
+        1 - p.progress <= state.config.earlyTurn && openingAt(state, p, p.wanted, 1)) {
+      cutCorner(state, p, true);
     }
 
     moveWalker(state, p, choosePlayerDirection);
+
+    if (p.wantedNext && p.justTurned && p.progress > 0) {
+      p.wanted = p.wantedNext;
+      p.wantedNext = null;
+    }
   }
 
   function collectSoul(state) {
@@ -165,23 +286,120 @@ App.game = (function () {
 
   // ---- Enemies --------------------------------------------------------
 
-  // The tile each kind of enemy is trying to reach.
+  function tileOf(walker) {
+    return { col: Math.round(walker.x), row: Math.round(walker.y) };
+  }
+
+  // The tile each kind of enemy is trying to reach while chasing.
+  // It may lie inside a wall or off the map: it only sets a direction.
   const TARGETS = {
+    // Straight for the player.
     zombie: function (state) {
-      return { col: Math.round(state.player.x), row: Math.round(state.player.y) };
+      return tileOf(state.player);
+    },
+
+    // Where the player is about to be.
+    ghost: function (state) {
+      const ahead = state.config.enemies.ghost.aheadTiles;
+      const at = tileOf(state.player);
+      const dir = DIRS[state.player.dir];
+      return { col: at.col + dir.dx * ahead, row: at.row + dir.dy * ahead };
+    },
+
+    // The far side of the player from the zombie, so the two close in together.
+    skeleton: function (state) {
+      const at = tileOf(state.player);
+      const zombie = state.enemies.find(function (e) { return e.kind === "zombie"; });
+      if (!zombie) return at;
+      const dx = state.player.x - zombie.x;
+      const dy = state.player.y - zombie.y;
+      const length = Math.hypot(dx, dy);
+      if (length === 0) return at;
+      const reach = Math.min(length, state.config.enemies.skeleton.reachTiles);
+      return {
+        col: Math.round(at.col + dx / length * reach),
+        row: Math.round(at.row + dy / length * reach)
+      };
+    },
+
+    // Straight for the player from afar, directly away when retreating.
+    vampire: function (state, enemy) {
+      const at = tileOf(state.player);
+      if (!enemy.retreating) return at;
+      return {
+        col: enemy.col + (enemy.col - at.col) * 10,
+        row: enemy.row + (enemy.row - at.row) * 10
+      };
     }
   };
 
+  // Each enemy swaps between chasing and wandering on its own schedule, and
+  // turns back when it does: the player's cue that it changed its mind.
+  function updateMood(state, enemy, settings) {
+    enemy.moodLeft -= state.stepSeconds;
+    if (enemy.moodLeft > 0) return;
+    enemy.wandering = !enemy.wandering;
+    enemy.moodLeft = enemy.wandering ? settings.wanderSeconds : settings.chaseSeconds;
+    turnBack(state, enemy);
+  }
+
+  // Ways of moving that only one kind of enemy has. Run every step outside the crypt.
+  const HABITS = {
+    ghost: function (state, enemy, settings) {
+      const at = tileOf(enemy);
+      const inGrave = isGrave(state, at.col, at.row);
+      enemy.speed = inGrave ? settings.graveSpeed : settings.speed;
+      if (inGrave) enemy.graveRestLeft = settings.graveRestSeconds;
+      else enemy.graveRestLeft -= state.stepSeconds;
+    },
+
+    skeleton: function (state, enemy, settings) {
+      enemy.paceLeft -= state.stepSeconds;
+      if (enemy.paceLeft > 0) return;
+      enemy.resting = !enemy.resting;
+      enemy.paceLeft = enemy.resting ? settings.restSeconds : settings.dashSeconds;
+    },
+
+    vampire: function (state, enemy, settings) {
+      const dx = state.player.x - enemy.x;
+      const dy = state.player.y - enemy.y;
+      const distance = Math.hypot(dx, dy);
+      if (!enemy.retreating && distance < settings.retreatTiles) {
+        enemy.retreating = true;
+        const approaching = dx * DIRS[enemy.dir].dx + dy * DIRS[enemy.dir].dy > 0;
+        if (approaching) turnBack(state, enemy);
+      } else if (enemy.retreating && distance > settings.returnTiles) {
+        enemy.retreating = false;
+      }
+      enemy.speed = enemy.retreating ? settings.retreatSpeed : settings.speed;
+    }
+  };
+
+  function mayEnterGrave(state, ghost, dirName) {
+    const dir = DIRS[dirName];
+    const col = ghost.col + dir.dx;
+    const row = ghost.row + dir.dy;
+    const playerDistance = Math.hypot(state.player.x - col, state.player.y - row);
+    return ghost.graveRestLeft <= 0 &&
+      playerDistance > state.config.enemies.ghost.graveSafeTiles &&
+      canEnter(state, col + dir.dx, row + dir.dy, GHOST_BLOCKED); // a way out
+  }
+
   // Take whichever opening is closest to the target in a straight line.
-  // Enemies never turn back, which is what lets a player shake them off.
+  // Enemies do not turn back while choosing, which is what lets a player shake them off.
   function chooseEnemyDirection(state, enemy) {
     const exit = state.cryptExit;
     if (enemy.phase === "leaving" && enemy.col === exit.col && enemy.row === exit.row) {
       enemy.phase = "hunting";
     }
     const leaving = enemy.phase === "leaving";
-    const target = leaving ? exit : TARGETS[enemy.kind](state, enemy);
-    const blocked = leaving ? WALLS : WALLS_AND_CRYPT;
+    let target;
+    if (leaving) target = exit;
+    else if (enemy.wandering && !enemy.retreating) target = enemy.home;
+    else target = TARGETS[enemy.kind](state, enemy);
+    let blocked = WALLS_AND_CRYPT;
+    if (leaving) blocked = WALLS;
+    else if (enemy.kind === "ghost") blocked = GHOST_BLOCKED;
     const back = DIRS[enemy.dir].opposite;
 
     let best = null;
@@ -190,6 +408,7 @@ App.game = (function () {
       const col = enemy.col + DIRS[name].dx;
       const row = enemy.row + DIRS[name].dy;
       if (name === back || !canEnter(state, col, row, blocked)) return;
+      if (isGrave(state, col, row) && !mayEnterGrave(state, enemy, name)) return;
       const dx = target.col - col;
       const dy = target.row - row;
       const distance = dx * dx + dy * dy;
@@ -207,6 +426,12 @@ App.game = (function () {
       enemy.waitLeft -= state.stepSeconds;
       if (enemy.waitLeft > 0) return;
       enemy.phase = "leaving";
+    }
+    if (enemy.phase === "hunting") {
+      const settings = state.config.enemies[enemy.kind];
+      updateMood(state, enemy, settings);
+      if (HABITS[enemy.kind]) HABITS[enemy.kind](state, enemy, settings);
+      if (enemy.resting) return;
     }
     moveWalker(state, enemy, chooseEnemyDirection);
   }
@@ -230,7 +455,7 @@ App.game = (function () {
   function command(state, name) {
     if (DIRS[name]) {
       if (state.mode === "ready") state.mode = "playing";
-      if (state.mode === "playing") state.player.wanted = name;
+      if (state.mode === "playing") pressDirection(state, name);
     } else if (name === "pause") {
       if (state.mode === "playing") state.mode = "paused";
       else if (state.mode === "paused") state.mode = "playing";

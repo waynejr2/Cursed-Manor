@@ -15,6 +15,7 @@ App.themes = {
     stone: { base: "#565269", light: "#716c88", mortar: "#312e40" },
     crypt: { floor: "#17131f", line: "#241e30", coffin: "#4b3340", coffinLid: "#694858", gate: "#a08a56" },
     soul: { core: "#f0fdff", body: "#9be8f2", glow: "110,220,240" },
+    haunt: "178,120,255", // glow of an ornament wall as the ghost passes
     lantern: "255,186,92",
     night: "5,8,22",
     nightStrength: 0.5,
